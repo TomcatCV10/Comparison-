@@ -13,6 +13,8 @@ header,footer{background:rgba(3,10,40,.6);overflow:hidden;isolation:isolate}head
 .top img{height:70px;max-width:100%}
 .lbox{display:none;position:relative;width:240px;height:70px;max-width:100%;overflow:hidden;flex:none}.top .lbox img,.fbrand .lbox img{height:100%;margin:0;max-width:none;outline:none;box-shadow:none;border-radius:0}.fbrand .lbox{display:block;margin-bottom:14px;border-radius:6px;outline:2px solid transparent;outline-offset:2px;transition:box-shadow .15s,outline-color .15s}.fbrand .lbox:hover{outline-color:#ff1f3d;box-shadow:0 0 calc(14px*var(--g,1)) color-mix(in srgb,#ff1f3d calc(var(--gi,100)*1%),transparent),0 0 calc(28px*var(--g,1)) color-mix(in srgb,rgba(255,31,61,.6) calc(var(--gi,100)*1%),transparent)}
 nav{display:flex;gap:8px 22px;flex:1 1 300px;justify-content:center;flex-wrap:wrap}
+/* TABLET and small laptop header: logo left, search + Admin right, the whole menu on its own row below a thin line */
+@media(min-width:701px) and (max-width:1279px){.top{gap:10px 16px;padding:12px 20px 4px}.top .sbar{order:1;margin-left:auto}#gear{order:2}nav{order:3;flex:1 1 100%;gap:2px 16px;padding-top:6px;border-top:1px solid color-mix(in srgb,var(--c,#ffe600) 30%,transparent)}nav a{font-size:14px;letter-spacing:.4px}}
 nav a{color:#fff;text-decoration:none;font-family:var(--f);font-weight:400;letter-spacing:1px;text-transform:uppercase;padding:6px 0;border-bottom:2px solid transparent}
 nav a:hover,nav a:focus-visible,nav a.on{color:#ff1f3d;border-color:#ff1f3d;text-shadow:0 0 calc(8px*var(--g,1)) color-mix(in srgb,#ff1f3d calc(var(--gi,100)*1%),transparent),0 0 calc(18px*var(--g,1)) color-mix(in srgb,#ff1f3d calc(var(--gi,100)*1%),transparent)}nav:hover a.on:not(:hover){color:#fff;border-color:transparent;text-shadow:none}
 
