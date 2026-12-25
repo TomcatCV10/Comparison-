@@ -99,3 +99,25 @@ test('the website file is sent compressed', async () => {
   const r = await fetch(base + '/', { headers: { 'Accept-Encoding': 'gzip' } });
   assert.strictEqual(r.headers.get('content-encoding'), 'gzip');
 });
+
+test('search engines: description, sharing tags and title in the head', async () => {
+  const html = await (await fetch(base + '/')).text();
+  const head = html.slice(0, html.indexOf('</head>'));
+  assert.match(head, /<title>The Comparison Society<\/title>/);
+  assert.match(head, /<meta name="description" content="[^"]{20,160}">/);
+  assert.match(head, /<link rel="canonical" href="http:\/\/127\.0\.0\.1:\d+\/">/);
+  assert.match(head, /<meta property="og:title" content="The Comparison Society">/);
+  assert.doesNotMatch(head, /name="robots"/);
+});
+
+test('robots.txt and sitemap.xml', async () => {
+  const r = await fetch(base + '/robots.txt');
+  assert.strictEqual(r.status, 200);
+  const txt = await r.text();
+  assert.match(txt, /User-agent: \*\nAllow: \/\nDisallow: \/admin\nDisallow: \/api\//);
+  assert.match(txt, /Sitemap: http:\/\/127\.0\.0\.1:\d+\/sitemap\.xml/);
+  const m = await fetch(base + '/sitemap.xml');
+  assert.strictEqual(m.status, 200);
+  assert.match(m.headers.get('content-type'), /xml/);
+  assert.match(await m.text(), /<loc>http:\/\/127\.0\.0\.1:\d+\/<\/loc>/);
+});
