@@ -221,6 +221,49 @@ function headTags(req, state, adminPage, route) {
   return tags.filter(Boolean).join('');
 }
 
+// Search engines, part 3: the page's own words written into the page as plain HTML, so robots that don't run
+// JavaScript (most AI tools) can read it. People never see it: the site's JavaScript draws the same words in its own
+// design, and the "csjs" line in the head hides this copy before anything is shown.
+const escText = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const paras = v => plain(v) ? String(v).replace(/<[^>]*>/g, ' ').split(/\n\s*\n|\r?\n/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).map(x => '<p>' + escText(x) + '</p>').join('') : '';
+function snapshot(req, st, route) {
+  const routes = routeList(st), live = routes.filter(r => routeLive(st, r));
+  const nav = '<nav><a href="/">Home</a>' + live.map(r => '<a href="' + r.p + '">' + escText(r.name || r.p.slice(1)) + '</a>').join('') + '</nav>';
+  let main = '';
+  if (!route) {
+    main += '<h1>' + escText(plain(st.hh) || SITE_NAME) + '</h1>' + paras(st.hp);
+    const secs = routes.filter(r => r.kind === 'page' && r.name);
+    if (secs.length) main += '<h2>Comparisons</h2><ul>' + secs.map(r => '<li><a href="' + r.p + '">' + escText(r.name) + '</a></li>').join('') + '</ul>';
+  } else if (route.kind === 'page') {
+    main += '<h1>' + escText(route.name || plain(route.page && route.page.t) || SITE_NAME) + '</h1>';
+    ((route.page && route.page.th) || []).forEach(t => {
+      const title = plain(t && t.title);
+      const body = paras(t && t.cap) + paras(t && t.cap2);
+      if (!title && !body) return;
+      main += '<article><h2>' + escText(title || route.name) + '</h2>' + body + '</article>';
+    });
+  } else if (route.kind === 'info' && route.info) {
+    const d = route.info;
+    main += '<h1>' + escText(plain(d.t) || route.name) + '</h1>' + paras(d.body);
+    if (route.key === 'contact') main += (plain(d.tel) ? '<p>Telephone: ' + escText(plain(d.tel)) + '</p>' : '') + (plain(d.em) ? '<p>Email: ' + escText(plain(d.em)) + '</p>' : '');
+  }
+  return '<div id="ssr"><header><a href="/">' + SITE_NAME + '</a>' + nav + '</header><main>' + main + '</main></div>';
+}
+// Hidden data (schema.org) for the page.
+function structured(req, st, route) {
+  const base = siteBase(req), org = { '@type': 'Organization', '@id': base + '/#org', name: SITE_NAME, url: base + '/' };
+  const site = { '@type': 'WebSite', '@id': base + '/#site', name: SITE_NAME, url: base + '/', inLanguage: 'en-GB', publisher: { '@id': base + '/#org' } };
+  const nodes = [org, site];
+  const url = base + (route ? route.p : '/');
+  nodes.push({ '@type': route && route.key === 'about' ? 'AboutPage' : route && route.key === 'contact' ? 'ContactPage' : 'WebPage', '@id': url, url, name: route && route.name ? route.name : SITE_NAME, description: route ? routeDesc(st, route) : siteDesc(st), isPartOf: { '@id': base + '/#site' }, inLanguage: 'en-GB' });
+  if (route) nodes.push({ '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Home', item: base + '/' }, { '@type': 'ListItem', position: 2, name: route.name || route.p.slice(1), item: url }] });
+  if (route && route.kind === 'page') {
+    const items = ((route.page && route.page.th) || []).map(t => plain(t && t.title)).filter(Boolean);
+    if (items.length) nodes.push({ '@type': 'ItemList', name: route.name, itemListElement: items.map((n, i) => ({ '@type': 'ListItem', position: i + 1, name: n })) });
+  }
+  return '<script type="application/ld+json">' + JSON.stringify({ '@context': 'https://schema.org', '@graph': nodes }).replace(/</g, '\\u003c') + '</script>';
+}
+
 function sendSite(req, res, adminPage, route) {
   const state = readState();
   let html = TEMPLATE;
@@ -228,7 +271,8 @@ function sendSite(req, res, adminPage, route) {
     const json = JSON.stringify(state).replace(/</g, '\\u003c');
     html = html.replace(SEED_RE, (m, a, b) => a + json + b);
   }
-  html = html.replace('<meta charset=utf8>', '<meta charset=utf8><script>window.__SERVER=1;window.__ADMIN=' + (isAdmin(req) ? 1 : 0) + (adminPage === true ? ';window.__ADMINPAGE=1' : '') + '</script>' + headTags(req, state || seedState(), adminPage, route));
+  html = html.replace('<meta charset=utf8>', '<meta charset=utf8><script>window.__SERVER=1;window.__ADMIN=' + (isAdmin(req) ? 1 : 0) + (adminPage === true ? ';window.__ADMINPAGE=1' : '') + '</script>' + headTags(req, state || seedState(), adminPage, route) + (adminPage === true ? '' : '<script>document.documentElement.classList.add("csjs")</script><style>.csjs #ssr{display:none!important}</style>' + structured(req, state || seedState(), route)));
+  if (adminPage !== true) html = html.replace('<body>', () => '<body>' + snapshot(req, state || seedState(), route));
   res.set('Cache-Control', 'no-store').type('html').send(html);
 }
 
