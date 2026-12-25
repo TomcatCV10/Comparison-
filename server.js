@@ -28,6 +28,11 @@ for (const d of [DATA_DIR, UPLOAD_DIR, HISTORY_DIR]) fs.mkdirSync(d, { recursive
 const TEMPLATE = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
 const SEED_RE = /(<script id="seed" type="application\/json">)[\s\S]*?(<\/script>)/;
 if (!SEED_RE.test(TEMPLATE)) throw new Error('public/index.html has no seed script');
+// The page's own starting data, used for the description before anything has been saved.
+function seedState() {
+  const m = TEMPLATE.match(SEED_RE);
+  try { return JSON.parse(m[0].slice(m[1].length, m[0].length - m[2].length)); } catch (e) { return null; }
+}
 
 // ---------- storage ----------
 
@@ -132,6 +137,51 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(compression());
 
+// ---------- search engines (SEO part 1) ----------
+// Description, sharing tags, robots.txt and sitemap. Nothing here shows on the page itself.
+const SITE_NAME = 'The Comparison Society';
+const DEFAULT_DESC = 'Side-by-side price and spec comparisons of the world’s fastest, biggest and most expensive machines.';
+const escAttr = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const plain = v => String(v || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
+// The site's own address: SITE_URL when set (e.g. https://www.example.com), otherwise the address asked for.
+function siteBase(req) {
+  const set = String(process.env.SITE_URL || '').trim().replace(/\/+$/, '');
+  if (/^https?:\/\/[^/\s]+$/i.test(set)) return set;
+  const host = String(req.get('host') || '').toLowerCase();
+  return /^[a-z0-9.-]+(:\d+)?$/.test(host) ? req.protocol + '://' + host : 'http://localhost:' + PORT;
+}
+// The description is the homepage heading line from the Back page (cut to 160 characters).
+function siteDesc(state) {
+  const t = plain(state && state.hh) || DEFAULT_DESC;
+  return t.length <= 160 ? t : t.slice(0, 157).replace(/\s+\S*$/, '') + '…';
+}
+// Sharing picture: the homepage picture, else the first tile picture (only pictures kept on this server).
+function sharePic(state) {
+  const ok = v => typeof v === 'string' && /^\/uploads\/[0-9a-f]{32}\.(jpg|png|webp|gif)$/.test(v);
+  if (!state) return '';
+  if (ok(state.hero)) return state.hero;
+  const t = (state.tiles || []).find(x => x && ok(x.img));
+  return t ? t.img : '';
+}
+function headTags(req, state, adminPage) {
+  const base = siteBase(req), desc = siteDesc(state), pic = sharePic(state);
+  const tags = [
+    '<title>' + SITE_NAME + '</title>',
+    '<meta name="description" content="' + escAttr(desc) + '">',
+    '<link rel="canonical" href="' + escAttr(base + '/') + '">',
+    '<meta property="og:type" content="website">',
+    '<meta property="og:site_name" content="' + SITE_NAME + '">',
+    '<meta property="og:title" content="' + SITE_NAME + '">',
+    '<meta property="og:description" content="' + escAttr(desc) + '">',
+    '<meta property="og:url" content="' + escAttr(base + '/') + '">',
+    '<meta property="og:locale" content="en_GB">',
+    pic ? '<meta property="og:image" content="' + escAttr(base + pic) + '">' : '',
+    '<meta name="twitter:card" content="' + (pic ? 'summary_large_image' : 'summary') + '">',
+    adminPage === true ? '<meta name="robots" content="noindex,nofollow">' : '',
+  ];
+  return tags.filter(Boolean).join('');
+}
+
 function sendSite(req, res, adminPage) {
   const state = readState();
   let html = TEMPLATE;
@@ -139,7 +189,7 @@ function sendSite(req, res, adminPage) {
     const json = JSON.stringify(state).replace(/</g, '\\u003c');
     html = html.replace(SEED_RE, (m, a, b) => a + json + b);
   }
-  html = html.replace('<meta charset=utf8>', '<meta charset=utf8><script>window.__SERVER=1;window.__ADMIN=' + (isAdmin(req) ? 1 : 0) + (adminPage === true ? ';window.__ADMINPAGE=1' : '') + '</script>');
+  html = html.replace('<meta charset=utf8>', '<meta charset=utf8><script>window.__SERVER=1;window.__ADMIN=' + (isAdmin(req) ? 1 : 0) + (adminPage === true ? ';window.__ADMINPAGE=1' : '') + '</script>' + headTags(req, state || seedState(), adminPage));
   res.set('Cache-Control', 'no-store').type('html').send(html);
 }
 
@@ -191,6 +241,18 @@ app.get(/^\/uploads\/([0-9a-f]{32})\.t\.(jpg|png|webp)$/, async (req, res, next)
 app.use('/uploads', express.static(UPLOAD_DIR, { immutable: true, maxAge: '365d', index: false }));
 
 app.get('/healthz', (req, res) => res.send('ok'));
+
+// Search engines and AI search tools may read the public site; the Back page and the data feed stay out.
+app.get('/robots.txt', (req, res) => {
+  res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\n\nSitemap: ' + siteBase(req) + '/sitemap.xml\n');
+});
+// The list of pages for search engines. The sub-pages use #/ addresses, which search engines treat as the homepage.
+app.get('/sitemap.xml', (req, res) => {
+  const state = readState();
+  const t = state && Number(state._t);
+  const mod = t > 0 ? '<lastmod>' + new Date(t).toISOString() + '</lastmod>' : '';
+  res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>' + escAttr(siteBase(req) + '/') + '</loc>' + mod + '</url></urlset>\n');
+});
 
 app.get('/api/state', (req, res) => {
   res.set('Cache-Control', 'no-store').json(readState());
