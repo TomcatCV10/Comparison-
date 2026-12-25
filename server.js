@@ -163,17 +163,56 @@ function sharePic(state) {
   const t = (state.tiles || []).find(x => x && ok(x.img));
   return t ? t.img : '';
 }
-function headTags(req, state, adminPage) {
-  const base = siteBase(req), desc = siteDesc(state), pic = sharePic(state);
+// Search engines, part 2: each page has its own address (/yachts, /about). The same list as csRoutes() in public/index.html.
+const slugOf = v => String(v || '').replace(/<[^>]*>/g, ' ').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  .replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
+function routeList(st) {
+  const R = [], taken = new Set(), bad = new Set(['admin', 'api', 'uploads', 'healthz', 'index-html']);
+  if (!st) return R;
+  const add = (h, name, fb, extra) => {
+    let s = slugOf(name);
+    if (!s || bad.has(s) || taken.has(s) || /^[pc]\d+$/.test(s)) s = fb;
+    taken.add(s);
+    R.push({ h, p: '/' + s, ...extra });
+  };
+  (st.tiles || []).forEach((t, i) => {
+    const pg = (st.pages || [])[i] || {};
+    const n = ((t && t.mn && t.mn.trim()) || (t && t.text && t.text.trim()) || pg.t || '').trim();
+    add('#/p' + (i + 1), n, 'p' + (i + 1), { kind: 'page', name: plain(n), page: pg });
+  });
+  const info = st.info || {};
+  ['about', 'contact', 'terms', 'corporate', 'links'].forEach(k =>
+    add('#/' + k, k === 'corporate' ? 'advertise' : k, k, { kind: 'info', key: k, name: plain(info[k] && info[k].t), info: info[k] }));
+  Object.keys(info).filter(k => /^c\d+$/.test(k)).sort((a, b) => a.slice(1) - b.slice(1)).forEach(k =>
+    add('#/' + k, info[k] && info[k].t, k, { kind: 'info', key: k, name: plain(info[k] && info[k].t), info: info[k] }));
+  return R;
+}
+// Pages that are switched off or empty stay out of the sitemap (their addresses still work).
+const routeLive = (st, r) => r.kind === 'page' ? true : !!r.info && !(r.key === 'links' && st.linksOn === false);
+const cut = t => (t.length <= 160 ? t : t.slice(0, 157).replace(/\s+\S*$/, '') + '\u2026');
+function routeDesc(state, r) {
+  if (r && r.kind === 'page') {
+    const names = ((r.page && r.page.th) || []).map(x => plain(x && x.title)).filter(Boolean).slice(0, 4);
+    if (r.name && names.length) return cut('Compare ' + r.name + ' side by side: ' + names.join(', ') + '. Prices and specs at a glance.');
+    if (r.name) return cut('Compare ' + r.name + ' side by side: prices and specs at a glance.');
+  }
+  if (r && r.kind === 'info' && r.info && plain(r.info.body)) return cut(plain(r.info.body));
+  return siteDesc(state);
+}
+
+function headTags(req, state, adminPage, route) {
+  const base = siteBase(req), desc = route ? routeDesc(state, route) : siteDesc(state), pic = sharePic(state);
+  const url = base + (route ? route.p : '/');
+  const title = route && route.name ? escAttr(route.name) + ' | ' + SITE_NAME : SITE_NAME;
   const tags = [
-    '<title>' + SITE_NAME + '</title>',
+    '<title>' + title + '</title>',
     '<meta name="description" content="' + escAttr(desc) + '">',
-    '<link rel="canonical" href="' + escAttr(base + '/') + '">',
+    '<link rel="canonical" href="' + escAttr(url) + '">',
     '<meta property="og:type" content="website">',
     '<meta property="og:site_name" content="' + SITE_NAME + '">',
-    '<meta property="og:title" content="' + SITE_NAME + '">',
+    '<meta property="og:title" content="' + title + '">',
     '<meta property="og:description" content="' + escAttr(desc) + '">',
-    '<meta property="og:url" content="' + escAttr(base + '/') + '">',
+    '<meta property="og:url" content="' + escAttr(url) + '">',
     '<meta property="og:locale" content="en_GB">',
     pic ? '<meta property="og:image" content="' + escAttr(base + pic) + '">' : '',
     '<meta name="twitter:card" content="' + (pic ? 'summary_large_image' : 'summary') + '">',
@@ -182,14 +221,14 @@ function headTags(req, state, adminPage) {
   return tags.filter(Boolean).join('');
 }
 
-function sendSite(req, res, adminPage) {
+function sendSite(req, res, adminPage, route) {
   const state = readState();
   let html = TEMPLATE;
   if (state) {
     const json = JSON.stringify(state).replace(/</g, '\\u003c');
     html = html.replace(SEED_RE, (m, a, b) => a + json + b);
   }
-  html = html.replace('<meta charset=utf8>', '<meta charset=utf8><script>window.__SERVER=1;window.__ADMIN=' + (isAdmin(req) ? 1 : 0) + (adminPage === true ? ';window.__ADMINPAGE=1' : '') + '</script>' + headTags(req, state || seedState(), adminPage));
+  html = html.replace('<meta charset=utf8>', '<meta charset=utf8><script>window.__SERVER=1;window.__ADMIN=' + (isAdmin(req) ? 1 : 0) + (adminPage === true ? ';window.__ADMINPAGE=1' : '') + '</script>' + headTags(req, state || seedState(), adminPage, route));
   res.set('Cache-Control', 'no-store').type('html').send(html);
 }
 
@@ -246,12 +285,14 @@ app.get('/healthz', (req, res) => res.send('ok'));
 app.get('/robots.txt', (req, res) => {
   res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\n\nSitemap: ' + siteBase(req) + '/sitemap.xml\n');
 });
-// The list of pages for search engines. The sub-pages use #/ addresses, which search engines treat as the homepage.
+// The list of pages for search engines: the homepage and each page's own address.
 app.get('/sitemap.xml', (req, res) => {
   const state = readState();
   const t = state && Number(state._t);
   const mod = t > 0 ? '<lastmod>' + new Date(t).toISOString() + '</lastmod>' : '';
-  res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>' + escAttr(siteBase(req) + '/') + '</loc>' + mod + '</url></urlset>\n');
+  const st = state || seedState();
+  const paths = ['/', ...routeList(st).filter(r => routeLive(st, r)).map(r => r.p)];
+  res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + paths.map(p => '<url><loc>' + escAttr(siteBase(req) + p) + '</loc>' + mod + '</url>').join('') + '</urlset>\n');
 });
 
 app.get('/api/state', (req, res) => {
@@ -356,6 +397,21 @@ app.post('/api/track', express.text({ type: '*/*', limit: '2kb' }), (req, res) =
   res.status(204).end();
 });
 app.get('/api/traffic', requireAdmin, (req, res) => res.json(traffic));
+
+// Each page's own address. An old short address (/p1, /corporate) moves to the page's named address.
+app.get(/^\/[a-z0-9-]+\/?$/, (req, res, next) => {
+  const st = readState() || seedState();
+  const want = req.path.replace(/\/+$/, '');
+  const routes = routeList(st);
+  let r = routes.find(x => x.p === want);
+  if (!r) {
+    const m = /^\/(p\d+|c\d+|about|contact|terms|corporate|links|legal)$/.exec(want);
+    if (m) r = routes.find(x => x.h === '#/' + (m[1] === 'legal' ? 'terms' : m[1]));
+  }
+  if (!r) return next();
+  if (r.p !== req.path) return res.redirect(301, r.p);
+  sendSite(req, res, false, r);
+});
 
 app.use((req, res) => res.status(404).send('Not found'));
 

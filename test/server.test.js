@@ -121,3 +121,29 @@ test('robots.txt and sitemap.xml', async () => {
   assert.match(m.headers.get('content-type'), /xml/);
   assert.match(await m.text(), /<loc>http:\/\/127\.0\.0\.1:\d+\/<\/loc>/);
 });
+
+test('each page has its own address with its own title, old short addresses move to it', async () => {
+  const home = await (await fetch(base + '/api/state')).json();
+  const st = home || {};
+  // a page named on the Back page gets a named address
+  const login = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"password":"test-pass"}' });
+  const c = login.headers.get('set-cookie').split(';')[0];
+  const tiles = [{ mn: 'Fast Cars', link: '#/p1' }, { mn: 'Boats & Yachts', link: '#/p2' }];
+  const pages = [{ t: 'Fast Cars', th: [{ title: 'Model A' }] }, { t: 'Boats', th: [] }];
+  assert.strictEqual((await put({ ...st, tiles, pages, info: { about: { t: 'About us', body: 'We compare machines.' } }, _t: Date.now() + 1e6 }, c)).status, 200);
+  const r = await fetch(base + '/fast-cars');
+  assert.strictEqual(r.status, 200);
+  const html = await r.text();
+  assert.match(html, /<title>Fast Cars \| The Comparison Society<\/title>/);
+  assert.match(html, /<link rel="canonical" href="http:\/\/127\.0\.0\.1:\d+\/fast-cars">/);
+  assert.match(html, /<meta name="description" content="Compare Fast Cars side by side: Model A\./);
+  assert.strictEqual((await fetch(base + '/boats-and-yachts')).status, 200);
+  const old = await fetch(base + '/p1', { redirect: 'manual' });
+  assert.strictEqual(old.status, 301);
+  assert.match(old.headers.get('location'), /\/fast-cars$/);
+  assert.match(await (await fetch(base + '/about')).text(), /<title>About us \| The Comparison Society<\/title>/);
+  assert.strictEqual((await fetch(base + '/no-such-page')).status, 404);
+  const map = await (await fetch(base + '/sitemap.xml')).text();
+  assert.match(map, /\/fast-cars<\/loc>/);
+  assert.match(map, /\/about<\/loc>/);
+});
