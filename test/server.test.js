@@ -147,3 +147,11 @@ test('each page has its own address with its own title, old short addresses move
   assert.match(map, /\/fast-cars<\/loc>/);
   assert.match(map, /\/about<\/loc>/);
 });
+
+test('robots without JavaScript can read each page, people see the normal site', async () => {
+  const html = await (await fetch(base + '/fast-cars')).text();
+  assert.match(html, /<body><div id="ssr">/);
+  assert.match(html, /<h1>Fast Cars<\/h1><article><h2>Model A<\/h2>/);
+  assert.match(html, /classList\.add\("csjs"\)<\/script><style>\.csjs #ssr\{display:none!important\}<\/style>/);
+  assert.match(html, /"@type":"ItemList"/);
+});
